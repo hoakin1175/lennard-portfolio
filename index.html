@@ -833,9 +833,10 @@
                     <div class="lg:col-span-7 bg-white dark:bg-slate-800 rounded-3xl p-8 border border-slate-200/80 dark:border-slate-700 shadow-xl">
                         <h3 class="text-xl font-bold text-slate-900 dark:text-white mb-6">Send a Direct Message</h3>
                         
-                        <form id="contactForm" action="https://formsubmit.co/ljoaquin988@gmail.com" method="POST" class="space-y-5">
+                        <form id="contactForm" action="https://formsubmit.co/ljoaquin988@gmail.com" method="POST" class="space-y-5" novalidate>
                             <input type="hidden" name="_subject" value="New Portfolio Inquiry - Lennard Ignacio">
                             <input type="hidden" name="_template" value="table">
+                            <input type="hidden" id="formPageUrl" name="_url" value="">
                             <div class="hidden" aria-hidden="true">
                                 <label for="website">Leave this field empty</label>
                                 <input type="text" id="website" name="_honey" tabindex="-1" autocomplete="off">
@@ -871,7 +872,7 @@
                             </button>
                         </form>
 
-                        <div id="formNotification" class="hidden mt-4 p-4 rounded-xl text-sm font-medium"></div>
+                        <div id="formNotification" class="hidden mt-4 p-4 rounded-xl text-sm font-medium" role="status" aria-live="polite"></div>
                     </div>
 
                 </div>
@@ -1141,7 +1142,126 @@
             }, 3000);
         }
 
-        // Contact form submissions are handled by FormSubmit via the form action above.
+        // Contact form: submit through FormSubmit's documented AJAX endpoint.
+        // This keeps visitors on the portfolio and only shows success after confirmation.
+        const contactForm = document.getElementById('contactForm');
+        const contactNotification = document.getElementById('formNotification');
+        const formPageUrl = document.getElementById('formPageUrl');
+        const portfolioEmail = 'ljoaquin988@gmail.com';
+
+        if (formPageUrl && /^https?:$/.test(window.location.protocol)) {
+            formPageUrl.value = window.location.href.split('#')[0];
+        }
+
+        function showContactNotice(message, state, fallbackDetails) {
+            if (!contactNotification) return;
+            contactNotification.replaceChildren();
+            contactNotification.className = 'mt-4 p-4 rounded-xl text-sm font-medium block';
+
+            if (state === 'success') {
+                contactNotification.classList.add('bg-emerald-100', 'dark:bg-emerald-950', 'text-emerald-800', 'dark:text-emerald-200', 'border', 'border-emerald-200', 'dark:border-emerald-800');
+            } else if (state === 'info') {
+                contactNotification.classList.add('bg-amber-100', 'dark:bg-amber-950', 'text-amber-900', 'dark:text-amber-200', 'border', 'border-amber-200', 'dark:border-amber-800');
+            } else {
+                contactNotification.classList.add('bg-rose-100', 'dark:bg-rose-950', 'text-rose-900', 'dark:text-rose-200', 'border', 'border-rose-200', 'dark:border-rose-800');
+            }
+
+            const messageNode = document.createElement('p');
+            messageNode.textContent = message;
+            contactNotification.appendChild(messageNode);
+
+            if (fallbackDetails) {
+                const emailLink = document.createElement('a');
+                const subject = encodeURIComponent('Portfolio Inquiry - ' + (fallbackDetails.inquiry || 'General Inquiry'));
+                const body = encodeURIComponent(
+                    'Name: ' + fallbackDetails.name + '\n' +
+                    'Email: ' + fallbackDetails.email + '\n' +
+                    'Inquiry: ' + fallbackDetails.inquiry + '\n\n' +
+                    'Message:\n' + fallbackDetails.message
+                );
+                emailLink.href = 'mailto:' + portfolioEmail + '?subject=' + subject + '&body=' + body;
+                emailLink.textContent = 'Open your email app to send the message instead';
+                emailLink.className = 'inline-block mt-3 font-bold underline underline-offset-2';
+                contactNotification.appendChild(emailLink);
+            }
+        }
+
+        if (contactForm) {
+            contactForm.addEventListener('submit', async function (event) {
+                event.preventDefault();
+
+                if (!contactForm.reportValidity()) return;
+
+                const details = {
+                    name: document.getElementById('senderName').value.trim(),
+                    email: document.getElementById('senderEmail').value.trim(),
+                    inquiry: document.getElementById('projectScope').value,
+                    message: document.getElementById('messageText').value.trim()
+                };
+
+                // FormSubmit requires a webpage served over HTTP/HTTPS.
+                if (window.location.protocol === 'file:') {
+                    showContactNotice(
+                        'This portfolio is open as a local HTML file. FormSubmit cannot process it this way. Publish the page to your website, then submit again. Your message has not been sent.',
+                        'info',
+                        details
+                    );
+                    return;
+                }
+
+                const submitButton = contactForm.querySelector('button[type="submit"]');
+                const originalButtonHtml = submitButton ? submitButton.innerHTML : '';
+                if (submitButton) {
+                    submitButton.disabled = true;
+                    submitButton.classList.add('opacity-70', 'cursor-not-allowed');
+                    submitButton.textContent = 'Sending...';
+                }
+
+                try {
+                    const payload = Object.fromEntries(new FormData(contactForm).entries());
+                    const response = await fetch('https://formsubmit.co/ajax/' + portfolioEmail, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Accept': 'application/json'
+                        },
+                        body: JSON.stringify(payload)
+                    });
+
+                    const responseText = await response.text();
+                    let result = null;
+                    try { result = responseText ? JSON.parse(responseText) : null; } catch (_) { /* non-JSON server response */ }
+
+                    const accepted = response.ok && result && (result.success === true || result.success === 'true');
+                    if (!accepted) {
+                        const serverMessage = result && result.message ? ' Service response: ' + result.message : '';
+                        throw new Error('The email service did not confirm receipt.' + serverMessage);
+                    }
+
+                    showContactNotice(
+                        'Thank you, ' + details.name + '! Your message was accepted by the form service and will be forwarded to ' + portfolioEmail + '.',
+                        'success'
+                    );
+                    contactForm.reset();
+                    if (formPageUrl && /^https?:$/.test(window.location.protocol)) {
+                        formPageUrl.value = window.location.href.split('#')[0];
+                    }
+                } catch (error) {
+                    console.error('Portfolio contact form submission failed:', error);
+                    showContactNotice(
+                        'Your message could not be sent through the form service. No delivery confirmation was received. Please use the email option below instead.',
+                        'error',
+                        details
+                    );
+                } finally {
+                    if (submitButton) {
+                        submitButton.disabled = false;
+                        submitButton.classList.remove('opacity-70', 'cursor-not-allowed');
+                        submitButton.innerHTML = originalButtonHtml;
+                    }
+                }
+            });
+        }
     </script>
 </body>
 </html>
